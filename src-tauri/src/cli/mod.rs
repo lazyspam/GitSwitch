@@ -3,7 +3,6 @@ mod common;
 mod list;
 mod switch;
 
-use tauri::Manager;
 use tauri_plugin_cli::CliExt;
 
 const CLI_COMMANDS: &[&str] = &["add", "list", "use", "current", "help"];
@@ -131,18 +130,6 @@ pub fn dispatch(app: &tauri::App) {
                 std::process::exit(0);
             }
             _ => {}
-        }
-    }
-
-    // --hidden: start minimized to tray
-    if matches
-        .args
-        .get("hidden")
-        .and_then(|a| a.value.as_bool())
-        .unwrap_or(false)
-    {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.hide();
         }
     }
 }

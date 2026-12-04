@@ -148,4 +148,12 @@ export const api = {
   getCommitGuard: () => invoke<CommitGuard>("get_commit_guard"),
   setCommitGuard: (enabled: boolean, blocked: string[]) =>
     invoke<CommitGuard>("set_commit_guard", { enabled, blocked }),
+
+  getTrayVisible: () => invoke<boolean>("get_tray_visible"),
+  setTrayVisible: (visible: boolean) => invoke<void>("set_tray_visible", { visible }),
+
+  /** Version installed this session and awaiting a restart, if any. Kept in
+   *  Rust so it survives the window being closed and reopened. */
+  getUpdateReady: () => invoke<string | null>("get_update_ready"),
+  setUpdateReady: (version: string) => invoke<void>("set_update_ready", { version }),
 };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { api } from "../services/tauri";
 
 export type UpdaterStatus =
   | { phase: "idle" }
@@ -27,7 +28,7 @@ export type AppUpdater = {
 // is installed in place and only takes effect after a relaunch.
 const isWindows = navigator.userAgent.includes("Windows");
 
-// The app mostly lives in the tray, so a check on launch alone goes stale.
+// Re-check while the window stays open (Rust covers the closed-window case).
 const RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 // Keep the spinner up for at least a beat so a fast check still reads.
 const MIN_CHECK_MS = 700;
@@ -116,6 +117,11 @@ export function useAppUpdater(): AppUpdater {
       // for the user's go-ahead below. Elsewhere install now, restart later.
       if (!isWindows) await update.install();
       setStatus({ phase: "ready", version });
+      // Remember it in Rust: the window (and this hook's state) is destroyed
+      // on close, and a fresh check would offer the same version again.
+      // Windows still needs the Update handle to run the installer, so it
+      // re-downloads after a reopen instead.
+      if (!isWindows) api.setUpdateReady(version).catch(() => {});
       // In-app, not a native dialog: GTK repeats the title as both the window
       // title and the heading. "Later" keeps the ready state for sidebar/bell.
       setRestartPromptOpen(true);
@@ -131,12 +137,24 @@ export function useAppUpdater(): AppUpdater {
   const dismissRestartPrompt = useCallback(() => setRestartPromptOpen(false), []);
 
   useEffect(() => {
-    checkForUpdates();
+    let cancelled = false;
+    // Background checks run in Rust (see update.rs) while the window is closed;
+    // here we check on open, unless an update is already installed and only
+    // waiting for a restart.
+    api
+      .getUpdateReady()
+      .catch(() => null)
+      .then((ready) => {
+        if (cancelled) return;
+        if (ready && !isWindows) setStatus({ phase: "ready", version: ready });
+        else checkForUpdates();
+      });
     const interval = setInterval(() => {
       // Never interrupt a download, or drop a downloaded/installed update.
       if (!updateRef.current) checkForUpdates();
     }, RECHECK_INTERVAL_MS);
     return () => {
+      cancelled = true;
       clearInterval(interval);
       replaceUpdate(null);
     };

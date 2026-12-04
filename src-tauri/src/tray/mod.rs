@@ -4,8 +4,10 @@
 use tauri::{
     menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, Wry,
+    AppHandle, Emitter, Wry,
 };
+
+use crate::window::show_main;
 
 /// Tray id, unique to this app. On Linux the tray library derives the
 /// indicator id and the temp icon file (`$XDG_RUNTIME_DIR/tray-icon/tray-icon-<id>-N.png`)
@@ -16,6 +18,20 @@ const TRAY_ID: &str = "gitswitch-tray";
 const OPEN_ID: &str = "__open";
 const QUIT_ID: &str = "__quit";
 const NONE_ID: &str = "__none";
+const UPDATE_ID: &str = "__update";
+
+/// Settings-table key for the "show tray icon" preference. Stored in the DB
+/// (not the webview's localStorage) because the tray is set up before, and
+/// usually without, any window existing.
+const TRAY_VISIBLE_KEY: &str = "show_tray_icon";
+
+fn tray_visible_setting(app: &AppHandle) -> bool {
+    crate::database::open(app)
+        .ok()
+        .and_then(|conn| crate::database::core::read_setting(&conn, TRAY_VISIBLE_KEY))
+        .map(|v| v != "false")
+        .unwrap_or(true)
+}
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let (profiles, active) = crate::database::list_for_tray(app);
@@ -35,27 +51,21 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
+    items = items.separator();
+    if let Some(version) = crate::update::available() {
+        let update = MenuItemBuilder::with_id(UPDATE_ID, format!("Update available (v{version})"))
+            .build(app)?;
+        items = items.item(&update);
+    }
+
     let open = MenuItemBuilder::with_id(OPEN_ID, "Open GitSwitch").build(app)?;
     let quit = MenuItemBuilder::with_id(QUIT_ID, "Quit GitSwitch").build(app)?;
-    items.separator().item(&open).item(&quit).build()
-}
-
-fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        // Order matters on Windows: a window hidden via `hide()` keeps its
-        // taskbar-skip / minimized state, so `show()` alone can restore it
-        // off-screen or unfocused -> looks like "nothing happened". Clear
-        // skip-taskbar, un-minimize, then force focus to surface it.
-        let _ = window.set_skip_taskbar(false);
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    items.item(&open).item(&quit).build()
 }
 
 fn on_menu_event(app: &AppHandle, id: &str) {
     match id {
-        OPEN_ID => show_main(app),
+        OPEN_ID | UPDATE_ID => show_main(app),
         QUIT_ID => app.exit(0),
         NONE_ID => {}
         profile_id => {
@@ -126,7 +136,25 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon);
     }
 
-    builder.build(app)?;
+    let tray = builder.build(app)?;
+    if !tray_visible_setting(app) {
+        let _ = tray.set_visible(false);
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn get_tray_visible(app: AppHandle) -> bool {
+    tray_visible_setting(&app)
+}
+
+#[tauri::command(async)]
+pub fn set_tray_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    let conn = crate::database::open(&app)?;
+    crate::database::core::set_setting(&conn, TRAY_VISIBLE_KEY, if visible { "true" } else { "false" })?;
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        tray.set_visible(visible).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -144,6 +172,9 @@ pub fn rebuild(app: &AppHandle) {
             // duplicate. Re-apply the icon so it survives every rebuild.
             if let Some(icon) = handle.default_window_icon().cloned() {
                 let _ = tray.set_icon(Some(icon));
+            }
+            if !tray_visible_setting(&handle) {
+                let _ = tray.set_visible(false);
             }
         }
     });

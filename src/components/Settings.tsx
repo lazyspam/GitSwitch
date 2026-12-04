@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
-import { TrayIcon } from "@tauri-apps/api/tray";
 import { api } from "../services/tauri";
 import { useHideEmail, setHideEmail } from "./Email";
 import { Toggle } from "./ui/Toggle";
@@ -19,12 +18,11 @@ export default function Settings({ onClearAllProfiles }: SettingsProps) {
   const hideEmail = useHideEmail();
   const [autostart, setAutostart] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [showTrayIcon, setShowTrayIcon] = useState(() => {
-    return localStorage.getItem("gitswitch.showTrayIcon") !== "false";
-  });
+  const [showTrayIcon, setShowTrayIcon] = useState(true);
 
   useEffect(() => {
     isEnabled().then(setAutostart).catch(console.error);
+    api.getTrayVisible().then(setShowTrayIcon).catch(console.error);
   }, []);
 
   const handleAutostartChange = async (checked: boolean) => {
@@ -43,14 +41,11 @@ export default function Settings({ onClearAllProfiles }: SettingsProps) {
 
   const handleTrayChange = async (checked: boolean) => {
     setShowTrayIcon(checked);
-    localStorage.setItem("gitswitch.showTrayIcon", String(checked));
     try {
-      const tray = await TrayIcon.getById("main");
-      if (tray) {
-        await tray.setVisible(checked);
-      }
+      await api.setTrayVisible(checked);
     } catch (err) {
       console.error(err);
+      setShowTrayIcon(!checked); // revert on failure
     }
   };
 

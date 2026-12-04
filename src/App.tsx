@@ -1,6 +1,5 @@
 import "./styles/global.css";
 import { useEffect, useState } from "react";
-import { TrayIcon } from "@tauri-apps/api/tray";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { AnimatePresence } from "motion/react";
 import { api } from "./services/tauri";
@@ -33,12 +32,15 @@ function App() {
   // Splash only appears if the first load is slow enough to notice.
   const showSplash = useDelayedFlag(store.loading, 200);
 
+  // One-time migration: the tray-icon preference moved from localStorage to
+  // the Rust-side DB, since the tray now starts without any webview.
   useEffect(() => {
-    if (localStorage.getItem("gitswitch.showTrayIcon") === "false") {
-      TrayIcon.getById("main")
-        .then((tray) => tray?.setVisible(false))
-        .catch(() => {});
-    }
+    const legacy = localStorage.getItem("gitswitch.showTrayIcon");
+    if (legacy === null) return;
+    api
+      .setTrayVisible(legacy !== "false")
+      .then(() => localStorage.removeItem("gitswitch.showTrayIcon"))
+      .catch(() => {});
   }, []);
 
   // Ctrl/Cmd+R refreshes all profiles (same as the reload icon).

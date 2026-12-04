@@ -10,9 +10,9 @@ mod paths;
 mod provider;
 mod ssh;
 mod tray;
+mod update;
 mod utils;
-
-use tauri::Manager;
+mod window;
 
 fn main() {
     let is_cli_invocation = cli::is_cli_invocation();
@@ -24,11 +24,7 @@ fn main() {
             .plugin(tauri_plugin_process::init())
             .plugin(tauri_plugin_dialog::init());
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            window::show_main(app);
         }));
     }
 
@@ -56,22 +52,11 @@ fn main() {
                 }
 
                 if !is_hidden_startup {
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                    }
+                    window::show_main(&handle);
                 }
             })?;
+            update::start(app.handle());
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
             host::get_host_info,
@@ -96,7 +81,19 @@ fn main() {
             database::active::reconcile_active,
             database::active::activate_profile,
             database::active::activate_partial,
+            tray::get_tray_visible,
+            tray::set_tray_visible,
+            update::get_update_ready,
+            update::set_update_ready,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // Closing the window destroys it (freeing the webview); the app
+            // keeps running in the tray. Only an explicit exit (Quit, updater
+            // relaunch) carries an exit code and is allowed through.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                api.prevent_exit();
+            }
+        });
 }
